@@ -8,9 +8,12 @@ defmodule LS.Alerts do
       returns the list of firing alerts. Every threshold lives here, chosen
       from measured prod baselines (see `LS.Metrics`) with wide margins so a
       normal daily dip never pages anyone.
-    * `run/0` — gathers metrics, evaluates, drops any alert still inside its
-      per-key COOLDOWN (so a condition that persists for a day is one email,
-      not ninety-six), and sends ONE digest email for whatever remains.
+    * `run/0` — gathers metrics, evaluates, and routes each alert
+      (`route/1`). Data loss and outages email at once, behind a per-key
+      COOLDOWN (so a condition that persists for a day is four emails, not
+      ninety-six). Everything else waits for ONE email a day at 08:00
+      Singapore time (since 2026-12-06, when standing warnings had grown to
+      6 to 16 emails a day).
 
   The whole point is to be quiet: silence means healthy, an email means act.
   Cooldowns and the weekly-report dedup share `ls.ops_email_log` (migration
@@ -1114,14 +1117,56 @@ defmodule LS.Alerts do
 
   defp ctl_sources(acc, _), do: acc
 
-  # ── run: gather → evaluate → cooldown → one email ──
+  # ── routing: email now, or wait for the morning ──
+  #
+  # 2026-12-06, owner: "I cannot be bothered every day with so many emails."
+  # Measured over 11-22 to 12-06: 6 to 16 emails a day. 101 of 147 alert
+  # lines were three standing conditions (HTTP lane starved 43, explorer
+  # query speed 33, lane dropping domains 25) re-sent each time their 6h
+  # cooldown expired, for weeks, with nothing to do about them that day.
+  # Only one line in those two weeks needed someone within hours (master
+  # disk at 88%). So: data being destroyed or the service down emails at
+  # once, as before; everything else waits for one email a day.
+  @urgent_prefixes ~w(ingestion_low worker_dead: worker_quality: quarantined compaction_stale disk: mem_pressure: clickhouse_log_storm)
+  # 00:xx UTC is 08:xx in Singapore, where the owner reads it.
+  @digest_hour_utc 0
 
-  @doc "Evaluate now, send a digest for any alert past its cooldown. Returns the alerts sent."
-  def run do
+  @doc """
+  Pure: `{urgent, held}`. Urgent alerts email now (6h cooldown); held ones
+  go in the morning digest. Only a critical alert on the urgent list is
+  urgent: `mem_pressure:` raises a warning too, and that one can wait.
+  """
+  @spec route([map()]) :: {[map()], [map()]}
+  def route(alerts), do: Enum.split_with(alerts, &urgent?/1)
+
+  @doc false
+  def urgent?(%{severity: :critical, key: key}),
+    do: Enum.any?(@urgent_prefixes, &String.starts_with?(key, &1))
+
+  def urgent?(_), do: false
+
+  @doc """
+  Pure: fold this tick's held alerts into the day's pile, newest line per
+  key. A condition that fired at 14:00 and cleared by 18:00 still reaches
+  the morning digest.
+  """
+  @spec hold(%{String.t() => map()}, [map()]) :: %{String.t() => map()}
+  def hold(pile, alerts), do: Enum.reduce(alerts, pile, &Map.put(&2, &1.key, &1))
+
+  @doc "Pure: is the morning digest due at `now`, given whether one went out in the last 20 hours?"
+  @spec digest_due?(DateTime.t(), boolean()) :: boolean()
+  def digest_due?(%DateTime{hour: h}, sent_recently?),
+    do: h == @digest_hour_utc and not sent_recently?
+
+  # ── run: gather → evaluate → route → email ──
+
+  @doc "Evaluate now; email urgent alerts past their cooldown, and the morning digest when due. Returns the alerts sent."
+  def run(now \\ DateTime.utc_now()) do
     raised = evaluate(gather())
     alerts = sustain(raised, previous_keys())
     remember_keys(raised)
-    fresh = Enum.reject(alerts, &cooling_down?/1)
+    {urgent, held} = route(alerts)
+    :persistent_term.put({__MODULE__, :held}, hold(held_pile(), held))
 
     # The email is the only record of what fired and why; two "Worker down:
     # lsny1" emails on 2026-10-25 could not be explained afterwards because
@@ -1130,20 +1175,51 @@ defmodule LS.Alerts do
     if raised != [],
       do: Logger.info("[ALERTS] raised #{Enum.map_join(raised, " | ", &"#{&1.key}: #{&1.line}")}")
 
-    if fresh != [] do
-      subject = digest_subject(fresh)
-      # The data-health section rides at the bottom of EVERY alert email, so
-      # the owner sees the full quality/quantity/speed picture in the same
-      # message that raised the alarm.
-      body = digest_html(fresh) <> LS.DataCheck.html_section(LS.DataCheck.snapshot())
+    sent_now = urgent |> Enum.reject(&cooling_down?/1) |> deliver(&digest_subject/1)
 
-      case LS.Ops.Mail.send(subject, body) do
-        :ok -> Enum.each(fresh, &record_sent/1)
-        _ -> :noop
+    sent_digest =
+      if digest_due?(now, sent_within?("daily_digest", 20)) do
+        pile = held_pile() |> Map.values() |> Enum.sort_by(&(&1.severity == :critical), :desc)
+        :persistent_term.put({__MODULE__, :held}, %{})
+        sent = pile |> Enum.reject(&cooling_down?/1) |> deliver(&daily_subject/1)
+        if sent != [], do: record_sent(%{key: "daily_digest", subject: "daily digest"})
+        sent
+      else
+        []
       end
-    end
 
-    fresh
+    sent_now ++ sent_digest
+  end
+
+  defp held_pile, do: :persistent_term.get({__MODULE__, :held}, %{})
+
+  defp deliver([], _subject), do: []
+
+  defp deliver(alerts, subject) do
+    # The data-health section rides at the bottom of EVERY alert email, so
+    # the owner sees the full quality/quantity/speed picture in the same
+    # message that raised the alarm.
+    body = digest_html(alerts) <> LS.DataCheck.html_section(LS.DataCheck.snapshot())
+
+    case LS.Ops.Mail.send(subject.(alerts), body) do
+      :ok ->
+        Enum.each(alerts, &record_sent/1)
+        alerts
+
+      _ ->
+        []
+    end
+  end
+
+  defp sent_within?(key, hours) do
+    case Clickhouse.query_raw(
+           "SELECT count() FROM ops_email_log WHERE key = '#{Clickhouse.escape_public(key)}' AND sent_at > now() - INTERVAL #{hours} HOUR",
+           5_000
+         ) do
+      {:ok, [[n]]} -> n not in [0, "0"]
+      # Never risk a second digest on a read failure: skip this tick.
+      _ -> true
+    end
   end
 
   @doc """
@@ -1234,6 +1310,8 @@ defmodule LS.Alerts do
     do: "🔴 ListSignal alert: #{hd(a).subject}" <> more(a)
 
   defp digest_subject(a), do: "🟡 ListSignal alert: #{hd(a).subject}" <> more(a)
+
+  defp daily_subject(a), do: "ListSignal daily: #{hd(a).subject}" <> more(a)
   defp more([_]), do: ""
   defp more(a), do: " (+#{length(a) - 1} more)"
 
@@ -1252,7 +1330,7 @@ defmodule LS.Alerts do
       <h2 style="margin:0 0 4px">ListSignal alerts</h2>
       <p style="color:#666;margin:0 0 16px;font-size:13px">#{length(alerts)} condition(s) need attention · #{now_str()} UTC</p>
       <table style="border-collapse:collapse;width:100%">#{rows}</table>
-      <p style="color:#999;font-size:12px;margin-top:16px">Each alert repeats at most every #{@cooldown_hours}h. Full picture: the /admin dashboard.</p>
+      <p style="color:#999;font-size:12px;margin-top:16px">Data loss and outages email at once, at most every #{@cooldown_hours}h. Everything else waits for one email a day at 08:00 Singapore time. Full picture: the /admin dashboard.</p>
     </div>
     """
   end

@@ -16,8 +16,6 @@ defmodule LS.CTL.LogList do
   `LS.Alerts` turns a non-empty diff into an email.
   """
 
-  require Logger
-
   @list_url "https://www.gstatic.com/ct/log_list/v3/all_logs_list.json"
   @usable_states ~w(usable qualified)
 
@@ -55,7 +53,7 @@ defmodule LS.CTL.LogList do
     %{new: new, retired: retired}
   end
 
-  @doc "Chrome's ingestible logs (both protocols) covering `today` → `[%{description, url}]`. Tiled logs are keyed by monitoring URL, like the poller."
+  @doc "Chrome's ingestible logs (both protocols) that can take a certificate issued `today` → `[%{description, url}]`. Tiled logs are keyed by monitoring URL, like the poller."
   def fetch_usable(today \\ Date.utc_today()) do
     case LS.Verification.HTTP.get_json(@list_url, timeout: 30_000, gap_ms: 0) do
       {:ok, %{"operators" => operators}} -> {:ok, parse(operators, today)}
@@ -71,7 +69,7 @@ defmodule LS.CTL.LogList do
         log <- List.wrap(op[kind]),
         is_map(log),
         get_in(log, ["state"]) |> usable_state?(),
-        covers_today?(log, today),
+        LS.CTL.Sources.ingesting?(log, today),
         url = log[url_field],
         is_binary(url) do
       %{description: log["description"] || url, url: url}
@@ -82,21 +80,6 @@ defmodule LS.CTL.LogList do
 
   defp usable_state?(state) when is_map(state), do: Map.keys(state) |> Enum.any?(&(&1 in @usable_states))
   defp usable_state?(_), do: false
-
-  # A log only mints SCTs for certs expiring inside its temporal_interval; one
-  # whose window has passed is effectively dead to us even if still "usable".
-  defp covers_today?(log, today) do
-    case get_in(log, ["temporal_interval"]) do
-      %{"start_inclusive" => s, "end_exclusive" => e} ->
-        with {:ok, sd, _} <- DateTime.from_iso8601(s), {:ok, ed, _} <- DateTime.from_iso8601(e) do
-          Date.compare(today, DateTime.to_date(sd)) != :lt and Date.compare(today, DateTime.to_date(ed)) == :lt
-        else
-          _ -> true
-        end
-
-      _ -> true
-    end
-  end
 
   # Normalize a log URL to host + base path, stripping the RFC-6962 `/ct/v1`
   # API suffix our poller appends but Chrome's base URL omits, plus any

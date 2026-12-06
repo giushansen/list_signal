@@ -6,7 +6,8 @@ defmodule LS.Ops.Sentinel do
   separate scheduler each would be two things to reason about for no gain.
 
   * Every `@check_ms` (15 min): `LS.Alerts.run/0` — quiet unless something is
-    wrong, cooldown-throttled so a standing problem is one email per 6h.
+    wrong. Data loss and outages email at once (one per 6h while they last);
+    everything else goes out in one email a day at 00:xx UTC.
   * Weekly (`@weekly_dow` / `@weekly_hour` UTC): `LS.Report.Weekly.deliver/0`,
     deduped through `ops_email_log` so a restart in that hour can't double-send.
 

@@ -25,6 +25,29 @@ Add one with `git notes add -m "..." <sha>` and push with
 
 ---
 
+## 2026-12-06: CT discovery was following last year's shards; alerts go out once a day
+
+**A certificate is logged by expiry date, and we polled by today's date.**
+`LS.CTL.Sources` kept every log whose temporal shard covered today. A
+certificate issued since early October with a 90-day life expires in 2027
+and goes to a 2027h1 shard, which nobody polled. Discovery decayed for two
+months, then fell in steps as shorter-lived cohorts crossed January 1st:
+new Shopify businesses from ~10K to ~3K a day on 11-26 (the edge lane sat
+empty, so it looked like a quiet day, not a fault), and CT sightings from
+~800K to ~430K a day on 12-01 04:00 UTC (Google Trust Services WE1
+halved). `LS.CTL.LogList` used the same rule, so the "new CT log" alert
+could not fire. A log is now polled when its window overlaps today plus
+200 days, the longest certificate allowed since 2026-03-15: 39 logs, not
+17. New shards start at their tree head, so the certificates logged there
+before the deploy are not read; their domains come back at renewal.
+
+**Alert email: urgent now, the rest in one morning email.** 11-22 to 12-06
+sent 6 to 16 emails a day. 101 of 147 alert lines were three standing
+conditions (HTTP lane starved, explorer query speed, lane dropping domains)
+re-sent every 6 h. One line in two weeks needed action within hours. Data
+loss and outages still email at once; the rest is held and sent at 00:xx
+UTC (08:xx Singapore), once.
+
 ## 2026-11-14: lean mode, the crawl on three workers
 
 **A name filter could not pay for the cut; holding certificate re-reads

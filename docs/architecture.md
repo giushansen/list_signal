@@ -114,7 +114,10 @@ plain `GenServer.call/cast` across nodes — there is no HTTP API between nodes.
    (`LS.CTL.Sources`): new logs are picked up and retired ones dropped
    automatically, with an email describing each change (a persistent
    `LogList.diff_current/0` drift alert is the backstop — non-empty means the
-   reconcile loop itself is broken). `LS.CTL.Wire` parses BOTH entry types —
+   reconcile loop itself is broken). A shard holds certificates by EXPIRY
+   date, so a log is polled when its window overlaps today plus the longest
+   legal certificate (200 days): next year's shards are tailed from the
+   autumn on, not from January 1st (`Sources.ingesting?/2`, 2026-12-06). `LS.CTL.Wire` parses BOTH entry types —
    precerts included, which most CAs (LE among them) exclusively log — and
    every SAN in each certificate, parses each name to its registrable
    domain with the public suffix list (`LS.CTL.PublicSuffix`, 2026-11-02;
@@ -613,8 +616,12 @@ Master-only, one GenServer — `LS.Ops.Sentinel`:
   failed/wedged verification source, and **CT-log source changes** (a new
   usable log Chrome lists that we don't poll, or one we poll that has retired —
   `LS.CTL.LogList` diffs Chrome's list against `LS.CTL.Poller.configs/0`).
-  Per-alert 6h cooldown via `ls.ops_email_log` so a standing problem is one
-  email, not ninety-six. Silence means healthy.
+  Data loss and outages (stall, dead or degraded worker, quarantine, stale
+  compactor, disk at 88%, memory thrashing, ClickHouse log storm) email at
+  once, with a per-alert 6h cooldown via `ls.ops_email_log`. Everything else
+  waits for one daily email at 00:xx UTC (08:xx Singapore), and only if
+  something fired that day (`Alerts.route/1`, 2026-12-06). Silence means
+  healthy.
 - **Weekly report** (Mon 08:xx UTC) via `LS.Report.Weekly`: one HTML email,
   three chapters — infrastructure (CPU/RAM/disk/network per node), traffic
   (crawl outcome & error rates, ingestion trend, bytes downloaded per source),

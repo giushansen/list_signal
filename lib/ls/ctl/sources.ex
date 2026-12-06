@@ -47,8 +47,9 @@ defmodule LS.CTL.Sources do
   end
 
   @doc """
-  Pure selection: every ingestible log whose temporal shard covers `today`,
-  across BOTH publication protocols. RFC-6962 logs get their `/ct/v1` API
+  Pure selection: every ingestible log that can receive a certificate issued
+  `today` (see `ingesting?/2`), across BOTH publication protocols.
+  RFC-6962 logs get their `/ct/v1` API
   base; tiled logs get their monitoring URL (read side — the submission URL
   only accepts certificates).
   """
@@ -59,7 +60,7 @@ defmodule LS.CTL.Sources do
         log <- List.wrap(op[kind]),
         is_map(log),
         ingestible?(log),
-        covers?(log, today),
+        ingesting?(log, today),
         url = source_url(log, protocol),
         is_binary(url) do
       Map.merge(
@@ -92,7 +93,7 @@ defmodule LS.CTL.Sources do
   end
 
   @doc """
-  The desired list as of 2026-08-25, baked in as the boot fallback. Refreshed
+  The desired list as of 2026-12-06, baked in as the boot fallback. Refreshed
   whenever a reconcile run logs a change (the live fetch overrides this at
   runtime; staleness here only matters for the first minutes after a boot
   during a gstatic outage).
@@ -103,22 +104,45 @@ defmodule LS.CTL.Sources do
     tile = fn name, url -> Map.merge(%{name: name, url: url, protocol: :static_ct}, tuning(url, :static_ct)) end
 
     [
-      rfc.("Google 'Argon2026h2' log", "https://ct.googleapis.com/logs/us1/argon2026h2"),
-      rfc.("Google 'Xenon2026h2' log", "https://ct.googleapis.com/logs/eu1/xenon2026h2"),
-      rfc.("Cloudflare 'Nimbus2026'", "https://ct.cloudflare.com/logs/nimbus2026"),
-      rfc.("DigiCert 'Wyvern2026h2'", "https://wyvern.ct.digicert.com/2026h2"),
-      rfc.("DigiCert 'Sphinx2026h2'", "https://sphinx.ct.digicert.com/2026h2"),
-      rfc.("Sectigo 'Elephant2026h2'", "https://elephant2026h2.ct.sectigo.com"),
-      rfc.("Sectigo 'Tiger2026h2'", "https://tiger2026h2.ct.sectigo.com"),
-      rfc.("TrustAsia 'log2026a'", "https://ct2026-a.trustasia.com/log2026a"),
-      rfc.("TrustAsia 'log2026b'", "https://ct2026-b.trustasia.com/log2026b"),
-      tile.("Let's Encrypt 'Sycamore2026h2'", "https://mon.sycamore.ct.letsencrypt.org/2026h2"),
-      tile.("Let's Encrypt 'Willow2026h2'", "https://mon.willow.ct.letsencrypt.org/2026h2"),
-      tile.("Google 'ParcelYard2026h2' log", "https://storage.googleapis.com/parcelyard2026h2.prod.certificate.transparency.goog"),
-      tile.("Google 'PlumbersArms2026h2' log", "https://storage.googleapis.com/plumbersarms2026h2.prod.certificate.transparency.goog"),
-      tile.("Geomys 'Tuscolo2026h2'", "https://tuscolo2026h2.skylight.geomys.org"),
-      tile.("IPng Networks 'Halloumi2026h2a'", "https://halloumi2026h2a.mon.ct.ipng.ch"),
-      tile.("IPng Networks 'Gouda2026h2'", "https://gouda2026h2.mon.ct.ipng.ch")
+      tile.("Google ParcelYard2026h2", "https://storage.googleapis.com/parcelyard2026h2.prod.certificate.transparency.goog"),
+      tile.("Google ParcelYard2027h1", "https://storage.googleapis.com/parcelyard2027h1.prod.certificate.transparency.goog"),
+      tile.("Google PlumbersArms2026h2", "https://storage.googleapis.com/plumbersarms2026h2.prod.certificate.transparency.goog"),
+      tile.("Google PlumbersArms2027h1", "https://storage.googleapis.com/plumbersarms2027h1.prod.certificate.transparency.goog"),
+      rfc.("Cloudflare Nimbus2026", "https://ct.cloudflare.com/logs/nimbus2026"),
+      rfc.("Cloudflare Nimbus2027", "https://ct.cloudflare.com/logs/nimbus2027"),
+      rfc.("DigiCert Wyvern2026h2", "https://wyvern.ct.digicert.com/2026h2"),
+      rfc.("DigiCert Wyvern2027h1", "https://wyvern.ct.digicert.com/2027h1"),
+      rfc.("DigiCert Sphinx2026h2", "https://sphinx.ct.digicert.com/2026h2"),
+      rfc.("DigiCert Sphinx2027h1", "https://sphinx.ct.digicert.com/2027h1"),
+      rfc.("Sectigo Elephant2026h2", "https://elephant2026h2.ct.sectigo.com"),
+      rfc.("Sectigo Elephant2027h1", "https://elephant2027h1.ct.sectigo.com"),
+      rfc.("Sectigo Tiger2026h2", "https://tiger2026h2.ct.sectigo.com"),
+      rfc.("Sectigo Tiger2027h1", "https://tiger2027h1.ct.sectigo.com"),
+      tile.("Sectigo Monument2027h1", "https://monument2027h1.mon.ct.sectigo.com"),
+      tile.("Sectigo Statue2027h1", "https://statue2027h1.mon.ct.sectigo.com"),
+      tile.("Let's Encrypt Sycamore2026h2", "https://mon.sycamore.ct.letsencrypt.org/2026h2"),
+      tile.("Let's Encrypt Sycamore2027h1", "https://mon.sycamore.ct.letsencrypt.org/2027h1"),
+      tile.("Let's Encrypt Sycamore2027h2", "https://mon.sycamore.ct.letsencrypt.org/2027h2"),
+      tile.("Let's Encrypt Willow2026h2", "https://mon.willow.ct.letsencrypt.org/2026h2"),
+      tile.("Let's Encrypt Willow2027h1", "https://mon.willow.ct.letsencrypt.org/2027h1"),
+      tile.("Let's Encrypt Willow2027h2", "https://mon.willow.ct.letsencrypt.org/2027h2"),
+      rfc.("TrustAsia log2026a", "https://ct2026-a.trustasia.com/log2026a"),
+      rfc.("TrustAsia log2026b", "https://ct2026-b.trustasia.com/log2026b"),
+      rfc.("TrustAsia HETU2027", "https://hetu2027.trustasia.com/hetu2027"),
+      tile.("TrustAsia Luoshu2027", "https://luoshu2027.trustasia.com/luoshu2027"),
+      tile.("Geomys Tuscolo2026h2", "https://tuscolo2026h2.skylight.geomys.org"),
+      tile.("Geomys Tuscolo2027h1", "https://tuscolo2027h1.skylight.geomys.org"),
+      tile.("Geomys Trastevere2026h2", "https://trastevere2026h2.skylight.geomys.org"),
+      tile.("Geomys Trastevere2027h1", "https://trastevere2027h1.skylight.geomys.org"),
+      tile.("IPng Networks Halloumi2026h2a", "https://halloumi2026h2a.mon.ct.ipng.ch"),
+      tile.("IPng Networks Halloumi2027h1", "https://halloumi2027h1.mon.ct.ipng.ch"),
+      tile.("IPng Networks Gouda2026h2", "https://gouda2026h2.mon.ct.ipng.ch"),
+      tile.("IPng Networks Gouda2027h1", "https://gouda2027h1.mon.ct.ipng.ch"),
+      tile.("Microsec Eszigno2026h2", "https://eszigno2026h2.mon.ct.e-szigno.hu"),
+      tile.("Microsec Eszigno2027h1", "https://eszigno2027h1.mon.ct.e-szigno.hu"),
+      tile.("GoDaddy Aquamarine2026h2", "https://ct-log-api.godaddy.com/aquamarine2026h2"),
+      tile.("GoDaddy Aquamarine2027h1", "https://ct-log-api.godaddy.com/aquamarine2027h1"),
+      tile.("HARICA Selene2027h1", "https://selene.mon.ct.harica.eu/selene2027h1")
     ]
   end
 
@@ -129,16 +153,40 @@ defmodule LS.CTL.Sources do
 
   defp ingestible?(_), do: false
 
-  # A log only holds certs expiring inside its temporal shard; a shard whose
-  # window has passed is dead even while its state still reads "usable" — the
-  # 2026-08-24 zero-inflow bug.
-  defp covers?(log, today) do
+  # The longest certificate a public CA may issue today: 200 days under
+  # CA/Browser Forum ballot SC-081 from 2026-03-15 (100 days from 2027-03-15,
+  # so this stays a safe upper bound as lifetimes shrink).
+  @max_cert_lifetime_days 200
+
+  @doc """
+  True when a log can receive a certificate issued `today`.
+
+  A shard holds the certificates that EXPIRE inside its temporal_interval,
+  not the ones issued in it. A certificate issued today expires anywhere in
+  `[today, today + #{@max_cert_lifetime_days} days]`, so every shard whose
+  window overlaps that range is live. A log with no interval takes anything.
+
+  Two incidents shaped this:
+
+    * 2026-08-24: a shard whose window had passed was still polled for zero
+      rows, while its state read "usable". The `end > today` half stops that.
+    * 2026-12-06: the rule was "window covers today", which drops every
+      certificate expiring next year. From October the 90-day certificates
+      left the 2026 shards for 2027h1 ones nobody polled. On 11-26 Shopify's
+      stores followed (new Shopify businesses fell from ~10K to ~3K a day),
+      and on 12-01 Google Trust Services WE1 did (CT sightings fell from
+      ~800K to ~430K a day). The `start < today + lifetime` half stops that.
+  """
+  @spec ingesting?(map(), Date.t()) :: boolean()
+  def ingesting?(log, today) do
     case log["temporal_interval"] do
-      %{"start_inclusive" => s, "end_exclusive" => e} ->
+      %{"start_inclusive" => s, "end_exclusive" => e} when is_binary(s) and is_binary(e) ->
         with {:ok, sd, _} <- DateTime.from_iso8601(s),
              {:ok, ed, _} <- DateTime.from_iso8601(e) do
-          Date.compare(today, DateTime.to_date(sd)) != :lt and
-            Date.compare(today, DateTime.to_date(ed)) == :lt
+          horizon = Date.add(today, @max_cert_lifetime_days)
+
+          Date.compare(DateTime.to_date(ed), today) == :gt and
+            Date.compare(DateTime.to_date(sd), horizon) != :gt
         else
           _ -> true
         end
