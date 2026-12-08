@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 -- 032: tech_index deletes merged-away parts after 60 s (2026-12-08)
 --
--- STATUS: applied on the master 2026-12-08 at 09:40 UTC, as `default`
+-- STATUS: applied on the master 2026-12-08 at 09:21 UTC, as `default`
 -- through clickhouse-client. The app user cannot run it: ls_app has no
 -- ALTER (security audit 2026-09-09). Metadata only, instant, safe on a
 -- live app. Undo: ALTER TABLE ls.tech_index RESET SETTING old_parts_lifetime;
