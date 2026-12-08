@@ -102,17 +102,21 @@ defmodule LS.TechIndex do
   12-06 to 12-08. Beyond the second 19 GB copy, ClickHouse kept what it no
   longer needed for 480 s: the parts merged away while the shadow filled
   (`old_parts_lifetime`) and the dropped old copy
-  (`database_atomic_delay_before_drop_table_sec`). The shadow now deletes
-  merged-away parts after 60 s, and both drops are SYNC. The setting
-  follows the table through the EXCHANGE. A shorter crash-safety window
-  costs at most one rebuild: the index is rebuilt from `domains` twice a day.
+  (`database_atomic_delay_before_drop_table_sec`). Both drops are now SYNC,
+  and `tech_index` carries `old_parts_lifetime = 60` (migration 032).
+  `CREATE TABLE ... AS` copies the setting to the shadow, and the EXCHANGE
+  makes the shadow the live table, so the setting survives every rebuild.
+  No step may need ALTER: the app user has none (security audit
+  2026-09-09). The first deploy of this fix set the setting here, and the
+  rebuild stopped at that step with Code 497. A shorter crash-safety
+  window costs at most one rebuild: the index is rebuilt from `domains`
+  twice a day.
   """
   @spec rebuild_steps() :: [{:ddl | :build, String.t()}]
   def rebuild_steps do
     [
       {:ddl, "DROP TABLE IF EXISTS #{@shadow} SYNC"},
       {:ddl, "CREATE TABLE #{@shadow} AS tech_index"},
-      {:ddl, "ALTER TABLE #{@shadow} MODIFY SETTING old_parts_lifetime = 60"},
       {:build, build_sql(@shadow)},
       {:ddl, "EXCHANGE TABLES tech_index AND #{@shadow}"},
       {:ddl, "DROP TABLE #{@shadow} SYNC"}

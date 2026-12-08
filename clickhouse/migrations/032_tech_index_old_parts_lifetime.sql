@@ -1,0 +1,28 @@
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 032: tech_index deletes merged-away parts after 60 s (2026-12-08)
+--
+-- STATUS: applied on the master 2026-12-08 at 09:40 UTC, as `default`
+-- through clickhouse-client. The app user cannot run it: ls_app has no
+-- ALTER (security audit 2026-09-09). Metadata only, instant, safe on a
+-- live app. Undo: ALTER TABLE ls.tech_index RESET SETTING old_parts_lifetime;
+--
+-- WHY
+--   Each rebuild of the index (LS.TechIndex, twice a day) took the master
+--   from 75% to 93% of its disk for about half an hour, and "Disk almost
+--   full" went out at 13:05 and 01:05 UTC from 12-06 to 12-08. Besides
+--   the second 19 GB copy, ClickHouse kept every part merged away while
+--   the shadow filled for old_parts_lifetime, 480 s by default.
+--
+-- WHAT
+--   The setting goes on tech_index itself. The rebuild creates its shadow
+--   with CREATE TABLE ... AS tech_index, which copies it (checked as
+--   ls_app on prod), and EXCHANGE makes that shadow the live table, so it
+--   survives every rebuild. schema.sql carries it for a fresh box. The
+--   first try set it with an ALTER inside the rebuild, which ls_app may
+--   not run: Code 497 at 09:10 UTC, and the rebuild stopped.
+--
+--   A shorter crash-safety window on a table rebuilt from `domains` twice
+--   a day costs at most one rebuild.
+-- ═══════════════════════════════════════════════════════════════════════════
+
+ALTER TABLE ls.tech_index MODIFY SETTING old_parts_lifetime = 60;

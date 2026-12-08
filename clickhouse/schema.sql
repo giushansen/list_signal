@@ -544,7 +544,7 @@ CREATE TABLE ls.tech_index
 )
 ENGINE = MergeTree
 ORDER BY (tech, rank, domain)
-SETTINGS index_granularity = 8192
+SETTINGS index_granularity = 8192, old_parts_lifetime = 60
 ;
 
 -- ═══ tmp_compiled_1790843770_11715 ═══

@@ -457,9 +457,11 @@ contiguous key range and its ranked top-100 is the first few granules.
 `LS.TechIndex` rebuilds it in full every six hours (33s read for 147M rows at
 ~100 MB, measured) into a shadow table and swaps it in with
 `EXCHANGE TABLES`, so readers never see it empty; a failed build leaves the
-previous index in place. Both drops are SYNC and the shadow deletes
-merged-away parts after 60 s (2026-12-08): with ClickHouse's 480 s
-defaults, each rebuild took the master's disk from 75% to 93%. Names reach
+previous index in place. Both drops are SYNC, and the table carries
+`old_parts_lifetime = 60`, which each shadow copies through `CREATE TABLE
+... AS` (2026-12-08, migration 032): with ClickHouse's 480 s defaults,
+each rebuild took the master's disk from 75% to 93%. The rebuild runs as
+the app user, which has no ALTER. Names reach
 the queries as ClickHouse query parameters (`{t:String}`), never
 interpolated.
 

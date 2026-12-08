@@ -44,8 +44,14 @@ sighting outside the markets would have cut a fifth of it.
 the master from 75% to 93% and sent "Disk almost full" at 13:05 and 01:05
 UTC. Beyond the second 19 GB copy, ClickHouse kept the parts merged away
 during the build (`old_parts_lifetime`) and the dropped old copy
-(`database_atomic_delay_before_drop_table_sec`) for 480 s each. Now the
-shadow sheds merged parts after 60 s, and both drops are SYNC.
+(`database_atomic_delay_before_drop_table_sec`) for 480 s each. Now both
+drops are SYNC, and `tech_index` itself carries `old_parts_lifetime = 60`
+(migration 032), which every shadow copies through `CREATE TABLE ... AS`.
+The first deploy set it with an ALTER inside the rebuild. The app user
+has no ALTER (security audit 2026-09-09), so the 09:10 UTC rebuild
+stopped at that step with Code 497 and the pages kept the 00:56 copy. I
+had tested the steps as `default`. The setting moved to the table rather
+than widening the app user, as the catalog prune did on 10-01.
 
 Same day, in devops: http_pages (15 GB of the 30 GB product tar, read only
 by the reclassify backfill) moved from the 6-hourly tar to the weekly h1

@@ -4,6 +4,8 @@ defmodule LS.TechIndexTest do
   alias LS.Clickhouse
   alias LS.TechIndex
 
+  @schema Path.expand("../../clickhouse/schema.sql", __DIR__)
+
   @moduledoc """
   The public tech, top, compare and directory pages read `tech_index`
   (2026-09-09) instead of scanning domains_current with LIKE: 1,844 scans a
@@ -44,14 +46,28 @@ defmodule LS.TechIndexTest do
     assert length(drops) == 2
     assert Enum.all?(drops, &String.ends_with?(&1, " SYNC")), "a drop without SYNC keeps the data for 8 minutes"
 
-    build_at = Enum.find_index(steps, &match?({:build, _}, &1))
-    setting_at = Enum.find_index(sqls, &(&1 =~ "MODIFY SETTING old_parts_lifetime"))
-    assert setting_at && setting_at < build_at, "the shadow must shed merged parts while it fills"
-    [_, seconds] = Regex.run(~r/old_parts_lifetime = (\d+)$/, Enum.at(sqls, setting_at))
+    # The shadow sheds merged parts while it fills because it is created AS
+    # tech_index and so copies the table's old_parts_lifetime. The schema a
+    # fresh box is built from must carry the setting.
+    assert "CREATE TABLE tech_index_build AS tech_index" in sqls
+    [settings] = Regex.run(~r/CREATE TABLE ls\.tech_index\n[^;]*\nSETTINGS ([^\n;]*)/, File.read!(@schema), capture: :all_but_first)
+    [_, seconds] = Regex.run(~r/old_parts_lifetime = (\d+)/, settings) || flunk("schema.sql: tech_index has no old_parts_lifetime")
     assert String.to_integer(seconds) <= 120
 
+    build_at = Enum.find_index(steps, &match?({:build, _}, &1))
     assert Enum.at(sqls, build_at + 1) == "EXCHANGE TABLES tech_index AND tech_index_build", "readers never see an empty index"
     assert List.last(sqls) == "DROP TABLE tech_index_build SYNC"
+  end
+
+  test "no rebuild step needs ALTER, which the app user does not have" do
+    # 2026-12-08 09:10 UTC: an ALTER ... MODIFY SETTING on the shadow stopped
+    # the first rebuild after the deploy with Code 497 (ACCESS_DENIED), and
+    # the index stayed at its 00:56 copy. Since the security audit of
+    # 2026-09-09, ls_app has SELECT, INSERT, CREATE and DROP TABLE, TRUNCATE
+    # and OPTIMIZE on ls.*. A setting the rebuild needs goes on tech_index.
+    for {:ddl, sql} <- TechIndex.rebuild_steps() do
+      assert sql =~ ~r/^(DROP TABLE|CREATE TABLE|EXCHANGE TABLES) /, "ls_app cannot run: #{sql}"
+    end
   end
 
   test "an empty or aged index is stale; a fresh one is not" do
