@@ -32,6 +32,28 @@ defmodule LS.TechIndexTest do
     assert sql =~ "max_memory_usage = 3000000000", "the master shares 16G with ClickHouse's 7G cap and the app's 9G"
   end
 
+  test "a rebuild frees the old copy and merged-away parts at once, not 8 minutes later" do
+    # 2026-12-06 to 12-08: each rebuild took the master from 75% to 93% and
+    # sent "Disk almost full" at 13:05 and 01:05 UTC. ClickHouse kept the
+    # dropped 19 GB copy and every part merged away during the build for
+    # 480 s (database_atomic_delay_before_drop_table_sec, old_parts_lifetime).
+    steps = TechIndex.rebuild_steps()
+    sqls = Enum.map(steps, &elem(&1, 1))
+    drops = Enum.filter(sqls, &String.starts_with?(&1, "DROP TABLE"))
+
+    assert length(drops) == 2
+    assert Enum.all?(drops, &String.ends_with?(&1, " SYNC")), "a drop without SYNC keeps the data for 8 minutes"
+
+    build_at = Enum.find_index(steps, &match?({:build, _}, &1))
+    setting_at = Enum.find_index(sqls, &(&1 =~ "MODIFY SETTING old_parts_lifetime"))
+    assert setting_at && setting_at < build_at, "the shadow must shed merged parts while it fills"
+    [_, seconds] = Regex.run(~r/old_parts_lifetime = (\d+)$/, Enum.at(sqls, setting_at))
+    assert String.to_integer(seconds) <= 120
+
+    assert Enum.at(sqls, build_at + 1) == "EXCHANGE TABLES tech_index AND tech_index_build", "readers never see an empty index"
+    assert List.last(sqls) == "DROP TABLE tech_index_build SYNC"
+  end
+
   test "an empty or aged index is stale; a fresh one is not" do
     assert TechIndex.stale?(:empty)
     assert TechIndex.stale?(8 * 3600)

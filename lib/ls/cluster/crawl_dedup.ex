@@ -28,8 +28,10 @@ defmodule LS.Cluster.CrawlDedup do
   Suppressing the crawl must not throw away what the certificate said. Every
   suppressed CT entry is appended to `ctl_sightings` (issuer, subdomain
   count, subdomains, seen time), batched from an ETS buffer so the poller's
-  hot path only pays an ETS insert. The store page and the export read
-  subdomains from `businesses` and, for the last 90 days, from this table.
+  hot path only pays an ETS insert. The compile folds those hosts into
+  `businesses.ctl_subdomains`, which the store page and the export read. A
+  sighting outside the crawl's markets is kept only for a known business
+  (2026-12-08, `record_sighting_if_known/1`).
   It deliberately does NOT write to `domains_history`: `domains_current` is
   newest-row-wins on that table, so a row carrying only certificate columns
   would blank the domain's DNS and HTTP data.
@@ -396,6 +398,28 @@ defmodule LS.Cluster.CrawlDedup do
   end
 
   def record_sighting(_), do: :ok
+
+  @doc """
+  Record a sighting on a suffix outside the crawl's markets only when the
+  domain is already a business (the `:known` ring). The poller never
+  queues these domains and the compile reads `ctl_log` only for
+  businesses, so a sighting of anything else is written and never read.
+
+  2026-12-08, the first 24 hours after the CT fix of 12-06: `ctl_log`
+  took 50.2M rows, 48.2M of them outside the markets, and 44.4M of those
+  (92%) for 3.3M domains that are not businesses. That was on course for
+  about 55 GB at the table's 90-day TTL on a master with 88 GB free. With
+  this rule about 6M rows a day are written, and the 5.5M businesses on
+  other suffixes (Germany 1.47M, Brazil 0.91M, the Netherlands 0.76M) keep
+  their certificate hosts current. Without a known ring (worker node,
+  test) nothing is recorded.
+  """
+  @spec record_sighting_if_known(term()) :: :ok
+  def record_sighting_if_known(%{} = data) do
+    if known?(data[:ctl_domain] || data[:domain]), do: record_sighting(data), else: :ok
+  end
+
+  def record_sighting_if_known(_), do: :ok
 
   @doc false
   # Pure: the TabSeparated row for one sighting. Third-party strings (issuer,

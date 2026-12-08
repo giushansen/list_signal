@@ -93,22 +93,51 @@ defmodule LS.TechIndex do
   def stale?(:empty), do: true
   def stale?(age) when is_integer(age), do: age > @max_age_s
 
+  @doc """
+  The rebuild, in order. Pure, so LS.TechIndexTest pins the order and the
+  disk rules.
+
+  Disk (2026-12-08): each rebuild took the master from 75% to 93% for about
+  half an hour, and "Disk almost full" went out at 13:05 and 01:05 UTC from
+  12-06 to 12-08. Beyond the second 19 GB copy, ClickHouse kept what it no
+  longer needed for 480 s: the parts merged away while the shadow filled
+  (`old_parts_lifetime`) and the dropped old copy
+  (`database_atomic_delay_before_drop_table_sec`). The shadow now deletes
+  merged-away parts after 60 s, and both drops are SYNC. The setting
+  follows the table through the EXCHANGE. A shorter crash-safety window
+  costs at most one rebuild: the index is rebuilt from `domains` twice a day.
+  """
+  @spec rebuild_steps() :: [{:ddl | :build, String.t()}]
+  def rebuild_steps do
+    [
+      {:ddl, "DROP TABLE IF EXISTS #{@shadow} SYNC"},
+      {:ddl, "CREATE TABLE #{@shadow} AS tech_index"},
+      {:ddl, "ALTER TABLE #{@shadow} MODIFY SETTING old_parts_lifetime = 60"},
+      {:build, build_sql(@shadow)},
+      {:ddl, "EXCHANGE TABLES tech_index AND #{@shadow}"},
+      {:ddl, "DROP TABLE #{@shadow} SYNC"}
+    ]
+  end
+
   @doc "Build the shadow table and swap it in. Synchronous; returns `:ok` or `{:error, step, reason}`."
   def rebuild do
     t0 = System.monotonic_time(:millisecond)
 
-    with :ok <- ddl("DROP TABLE IF EXISTS #{@shadow}"),
-         :ok <- ddl("CREATE TABLE #{@shadow} AS tech_index"),
-         :ok <- run(:build, build_sql(@shadow), @build_timeout),
-         :ok <- ddl("EXCHANGE TABLES tech_index AND #{@shadow}"),
-         :ok <- ddl("DROP TABLE #{@shadow}") do
+    result =
+      Enum.reduce_while(rebuild_steps(), :ok, fn {step, sql}, :ok ->
+        case run(step, sql, if(step == :build, do: @build_timeout, else: 60_000)) do
+          :ok -> {:cont, :ok}
+          error -> {:halt, error}
+        end
+      end)
+
+    if result == :ok do
       :persistent_term.put({__MODULE__, :ready}, true)
       Logger.info("[TECH-INDEX] rebuilt in #{System.monotonic_time(:millisecond) - t0}ms")
-      :ok
     end
-  end
 
-  defp ddl(sql), do: run(:ddl, sql, 60_000)
+    result
+  end
 
   defp run(step, sql, timeout) do
     case Clickhouse.query_raw(sql, timeout, background: true) do

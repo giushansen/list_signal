@@ -290,7 +290,10 @@ dead names, which never advance their last check, took over the
 oldest-first due list and the refresh budget. A
 suppressed sighting is appended to `ctl_sightings` (issuer, subdomains,
 90-day TTL) instead of being dropped, never to `domains_history`, whose
-newest-row-wins projection would blank the domain's other columns.
+newest-row-wins projection would blank the domain's other columns. A
+sighting on a suffix outside the markets is kept only when the domain is
+already a business (2026-12-08): 92% of those rows were for domains that
+nothing reads.
 
 ### The stable ring: change-aware revisits (2026-09-09)
 
@@ -454,8 +457,11 @@ contiguous key range and its ranked top-100 is the first few granules.
 `LS.TechIndex` rebuilds it in full every six hours (33s read for 147M rows at
 ~100 MB, measured) into a shadow table and swaps it in with
 `EXCHANGE TABLES`, so readers never see it empty; a failed build leaves the
-previous index in place. Names reach the queries as ClickHouse query
-parameters (`{t:String}`), never interpolated.
+previous index in place. Both drops are SYNC and the shadow deletes
+merged-away parts after 60 s (2026-12-08): with ClickHouse's 480 s
+defaults, each rebuild took the master's disk from 75% to 93%. Names reach
+the queries as ClickHouse query parameters (`{t:String}`), never
+interpolated.
 
 Two meaning changes came with it, on purpose: a technology matches by exact
 token ("React" no longer counts "React Router"), and the directory counts and

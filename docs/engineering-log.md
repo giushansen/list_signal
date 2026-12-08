@@ -25,6 +25,35 @@ Add one with `git notes add -m "..." <sha>` and push with
 
 ---
 
+## 2026-12-08: certificate sightings nobody read; the tech index's disk peaks
+
+**92% of the sightings outside the markets were never read.** After the
+CT fix of 12-06, `ctl_log` took 50.2M rows a day. The poller wrote one for
+every certificate on a suffix outside the markets: 48.2M rows, 44.4M of
+them (92%) for 3.3M domains that are not businesses. The compile reads
+`ctl_log` only for businesses, so nothing else ever read them. The table
+was on course for about 55 GB at its 90-day TTL, on a master with 88 GB
+free. Such a sighting is now kept only when the domain is in CrawlDedup's
+`known` ring, which holds every compiled business: about 6M rows a day.
+The 5.5M businesses on other suffixes (Germany, Brazil, the Netherlands,
+Japan) still get their new certificate hosts. The owner wants those
+markets kept current, so the compile's load stays as it is. Dropping every
+sighting outside the markets would have cut a fifth of it.
+
+**The tech index rebuild kept dead data for 8 minutes.** Each rebuild took
+the master from 75% to 93% and sent "Disk almost full" at 13:05 and 01:05
+UTC. Beyond the second 19 GB copy, ClickHouse kept the parts merged away
+during the build (`old_parts_lifetime`) and the dropped old copy
+(`database_atomic_delay_before_drop_table_sec`) for 480 s each. Now the
+shadow sheds merged parts after 60 s, and both drops are SYNC.
+
+Same day, in devops: http_pages (15 GB of the 30 GB product tar, read only
+by the reclassify backfill) moved from the 6-hourly tar to the weekly h1
+archive. The master's journald cap had never applied, because its drop-in
+lacked the `[Journal]` line. The journal is now capped at 1 GB and 7 days.
+
+---
+
 ## 2026-12-06: CT discovery was following last year's shards; alerts go out once a day
 
 **A certificate is logged by expiry date, and we polled by today's date.**

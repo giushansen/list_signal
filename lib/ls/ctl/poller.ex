@@ -485,11 +485,13 @@ defmodule LS.CTL.Poller do
       PlatformRegistry.known?(domain) ->
         %{acc | filtered: acc.filtered + 1}
 
-      # Outside the English and French markets (2026-11-02): parsed and
-      # recorded as a sighting, never queued. 15.7% of fetches went to
-      # these suffixes and the owner does not sell what they return.
+      # Outside the English and French markets (2026-11-02): parsed, never
+      # queued. 15.7% of fetches went to these suffixes and the owner does
+      # not sell what they return. Since 2026-12-08 the sighting is kept
+      # only for a business already in the product: 92% were for domains
+      # nothing reads (see CrawlDedup.record_sighting_if_known/1).
       not LS.Crawl.Markets.crawl_tld?(cert_data.ctl_tld) ->
-        LS.Cluster.CrawlDedup.record_sighting(cert_data)
+        LS.Cluster.CrawlDedup.record_sighting_if_known(cert_data)
         %{acc | filtered: acc.filtered + 1}
 
       true ->

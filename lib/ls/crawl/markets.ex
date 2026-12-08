@@ -12,8 +12,9 @@ defmodule LS.Crawl.Markets do
   another 12.4% returned no page at all. The sellable rows those fetches
   produced (email plus a classified model) were 36% of the total, which the
   owner does not sell. Every fetch costs a slot on a fleet that cannot go
-  faster per IP, so a domain outside these markets is parsed, its
-  certificate sighting is recorded, and it is never queued.
+  faster per IP, so a domain outside these markets is parsed and never
+  queued. Its certificate sighting is recorded only when it is already a
+  business (2026-12-08, `LS.Cluster.CrawlDedup.record_sighting_if_known/1`).
 
   Two gates use this list:
 
