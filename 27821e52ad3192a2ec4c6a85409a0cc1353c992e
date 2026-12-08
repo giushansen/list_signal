@@ -1,0 +1,21 @@
+Deployed 2026-12-08, boot 09:28:58 UTC. Migration 032's ALTER ran at
+09:21:05 (query_log), not 09:40 as the message says; d0b4f1c-era header
+fix in the next commit.
+
+First rebuild as ls_app: 09:35:14 to 09:40:44, 351 s, OK. Disk 256G (75%)
+to a peak of 302G (88%) at 09:40:36, 263G (77%) after the SYNC drop, 272
+to 280G (79-82%) while the new table merged, and 255G (74%) at 09:50:59.
+Same baseline as the 93% peaks of 12-06 and 12-07: 5 points lower, and
+above 85% for about a minute instead of about half an hour.
+
+old_parts_lifetime = 60 did less than expected. Merged-away parts on the
+shadow grew to 28.5 GB by the end of the build without levelling off,
+then fell to 8.6 GB within 20 s of the insert ending. After the swap,
+parts outdated at 09:39:41 were still on disk at 09:42:16 with refcount 1.
+ClickHouse did not delete them while the table kept merging. Fewer merges
+(bigger insert blocks) would lower the peak further; a shorter lifetime
+would not.
+
+No ops email: the 88% ceiling fires on one reading at an alert tick, and
+none fell in the 20 s at 88%. With the smaller product tar from 12:30 the
+baseline drops about 15 GB, so the next peaks should sit near 80%.
