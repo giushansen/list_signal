@@ -1,0 +1,16 @@
+Deployed 2026-12-08 at 09:04 UTC (master).
+
+CT sightings outside the markets: 35,624 a minute (07:00-09:04) to 3,015
+(09:06-09:30), -91.5%. What remains is the known businesses, the 8-9% of
+the old rate the commit expected. ctl_log is on course for about 6M rows
+a day. The sightings buffer held 2,243 of its 20,000 cap at 09:47.
+
+In-market sightings read 1,068 a minute at 09:15-09:30 against 1,532 to
+1,746 that morning. That is inside the 1,038 to 1,512 swing of 12-06
+afternoon with no restart, and on a path this commit does not touch
+(WorkQueue.enqueue's held, dormant and stable branches). Right after each
+restart the poller reads less while it scales its log workers back up.
+
+The tech index half failed: the 09:10 rebuild stopped at the ALTER step,
+Code 497, because ls_app has no ALTER (security audit 2026-09-09). I had
+tested the steps as default only. 27821e5 fixes it.
