@@ -1,6 +1,6 @@
 Deployed 2026-12-08, boot 09:28:58 UTC. Migration 032's ALTER ran at
-09:21:05 (query_log), not 09:40 as the message says; d0b4f1c-era header
-fix in the next commit.
+09:21:05 (query_log), not 09:40 as the message says. The migration header
+is fixed in 5d44325.
 
 First rebuild as ls_app: 09:35:14 to 09:40:44, 351 s, OK. Disk 256G (75%)
 to a peak of 302G (88%) at 09:40:36, 263G (77%) after the SYNC drop, 272
